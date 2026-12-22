@@ -8,3 +8,14 @@ tasks:
     cmds:
       - go build -o bin/pod ./cmd/pod
       - sudo ./bin/pod {{.CLI_ARGS}}
+
+  fmt:
+    desc: Format the code
+    cmds:
+      - golangci-lint fmt
+
+  lint:
+    desc: Check formatting and lint
+    cmds:
+      - golangci-lint fmt --diff
+      - golangci-lint run

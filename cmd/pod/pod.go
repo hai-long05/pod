@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	rootfsDir     = "rootfs"
+	rootfsDir     = "var/lib/pod/rootfs"
 	hostrootfsDir = "hostrootfs"
 	alpineURL     = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
 )
@@ -81,7 +81,7 @@ func mount() error {
 	if err := syscall.Mount(rootfsDir, rootfsDir, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(rootfsDir, hostrootfsDir), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(rootfsDir, hostrootfsDir), 0o700); err != nil {
 		return err
 	}
 	if err := syscall.PivotRoot(rootfsDir, filepath.Join(rootfsDir, hostrootfsDir)); err != nil {
@@ -105,18 +105,18 @@ func mount() error {
 
 func setupRootfs() error {
 	if _, err := os.Stat(rootfsDir); os.IsNotExist(err) {
-		if err := os.MkdirAll(rootfsDir, 0700); err != nil {
-			return fmt.Errorf("creating rootfs directory: %v", err)
+		if err := os.MkdirAll(rootfsDir, 0o700); err != nil {
+			return fmt.Errorf("creating rootfs directory: %w", err)
 		}
 		imagePath := "alpine.tar.gz"
 		if err := download(alpineURL, imagePath); err != nil {
-			return fmt.Errorf("downloading alpine image: %v", err)
+			return fmt.Errorf("downloading alpine image: %w", err)
 		}
 		if err := extract(imagePath, rootfsDir); err != nil {
-			return fmt.Errorf("extracting alpine image: %v", err)
+			return fmt.Errorf("extracting alpine image: %w", err)
 		}
 		if err := os.Remove(imagePath); err != nil {
-			return fmt.Errorf("removing alpine image: %v", err)
+			return fmt.Errorf("removing alpine image: %w", err)
 		}
 	}
 
@@ -128,13 +128,13 @@ func download(imageURL, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	defer func() { _ = out.Close() }()
 
 	resp, err := http.Get(imageURL)
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s image: %s", imageURL, resp.Status)
@@ -156,7 +156,7 @@ func extract(imagePath, dest string) error {
 	if err != nil {
 		return err
 	}
-	defer gzr.Close()
+	defer func() { _ = gzr.Close() }()
 
 	tr := tar.NewReader(gzr)
 
@@ -174,7 +174,7 @@ func extract(imagePath, dest string) error {
 
 		switch header.Typeflag {
 		case tar.TypeDir:
-			if err := os.MkdirAll(target, 0755); err != nil {
+			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err
 			}
 			if err := os.Chmod(target, mode); err != nil {
@@ -205,7 +205,7 @@ func writeFile(path string, r io.Reader, mod os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	if _, err := io.Copy(f, r); err != nil {
 		return err
