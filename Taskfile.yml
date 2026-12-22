@@ -1,0 +1,10 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: '3'
+
+tasks:
+  pod: 
+    desc: Run pod
+    cmds:
+      - go build -o bin/pod ./cmd/pod
+      - sudo ./bin/pod {{.CLI_ARGS}}
