@@ -19,6 +19,10 @@ type devNode struct {
 	dev  int
 }
 
+type devSymlink struct {
+	oldname, newname string
+}
+
 func mount() error {
 	if err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, ""); err != nil {
 		return fmt.Errorf("making / private: %w", err)
@@ -77,6 +81,19 @@ func setupDev() error {
 		}
 		if err := os.Chmod(path, 0o666); err != nil {
 			return fmt.Errorf("chmod %s: %w", path, err)
+		}
+	}
+
+	devSymlinks := []devSymlink{
+		{"/proc/self/fd", "/dev/fd"},
+		{"/proc/self/fd/0", "/dev/stdin"},
+		{"/proc/self/fd/1", "/dev/stdout"},
+		{"/proc/self/fd/2", "/dev/stderr"},
+	}
+	for _, link := range devSymlinks {
+		newPath := filepath.Join(rootfsDir, link.newname)
+		if err := os.Symlink(link.oldname, newPath); err != nil {
+			return fmt.Errorf("creating symlink %s -> %s: %w", newPath, link.oldname, err)
 		}
 	}
 

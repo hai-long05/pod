@@ -12,6 +12,7 @@ import (
 const (
 	rootfsDir     = "/var/lib/pod/rootfs"
 	hostrootfsDir = "hostrootfs"
+	containerPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	alpineURL     = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
 )
 
@@ -37,23 +38,26 @@ func Run(args []string) {
 
 func Child() {
 	if err := syscall.Sethostname([]byte("container")); err != nil {
-		code := execErrorCode(err)
-		fatalf(code, "setting hostname: %v", err)
+		fatalf(125, "setting hostname: %v", err)
 	}
 	if err := mount(); err != nil {
-		code := execErrorCode(err)
-		fatalf(code, "mounting filesystems: %v", err)
+		fatalf(125, "mounting filesystems: %v", err)
 	}
 
-	cmd := exec.Command(os.Args[2], os.Args[3:]...)
-	cmd.Env = []string{
-		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+	if err := os.Setenv("PATH", containerPath); err != nil {
+		fatalf(125, "setting PATH: %v", err)
+	}
+	bin, err := exec.LookPath(os.Args[2])
+	if err != nil {
+		fatalf(execErrorCode(err), "running command: %v", err)
+	}
+	env := []string{
+		"PATH=" + containerPath,
 		"HOME=/root",
 		"TERM=" + os.Getenv("TERM"),
 	}
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
-	err := syscall.Exec(cmd.Path, cmd.Args, cmd.Env)
+	err = syscall.Exec(bin, os.Args[2:], env)
 	code := execErrorCode(err)
 	fatalf(code, "running command: %v", err)
 }
