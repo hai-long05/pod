@@ -3,28 +3,33 @@ package container
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"syscall"
 )
 
-func Run() {
-	cmd := exec.Command("/proc/self/exe", append([]string{"child"}, os.Args[2:]...)...)
+const (
+	rootfsDir     = "/var/lib/pod/rootfs"
+	hostrootfsDir = "hostrootfs"
+	alpineURL     = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
+)
+
+func Run(args []string) {
+	cmd := exec.Command("/proc/self/exe", append([]string{"child"}, args...)...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
-		Cloneflags: syscall.CLONE_NEWUTS | syscall.CLONE_NEWPID | syscall.CLONE_NEWNS,
+		Cloneflags: syscall.CLONE_NEWUTS | syscall.CLONE_NEWPID | syscall.CLONE_NEWNS | syscall.CLONE_NEWNET | syscall.CLONE_NEWIPC,
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
-	if err := setupRootfs(); err != nil {
-		fmt.Printf("setting up rootfs: %v", err)
-		os.Exit(1)
+	if err := setupRootfs(rootfsDir); err != nil {
+		fatalf(125, "setting up rootfs: %v", err)
 	}
 
 	err := cmd.Run()
 	code, ok := exitCode(err)
 	if !ok {
-		fmt.Fprintf(os.Stderr, "running command: %v", err)
-		os.Exit(127)
+		fatalf(125, "running command: %v", err)
 	}
 
 	os.Exit(code)
@@ -32,24 +37,25 @@ func Run() {
 
 func Child() {
 	if err := syscall.Sethostname([]byte("container")); err != nil {
-		fmt.Fprintf(os.Stderr, "setting hostname: %v", err)
-		os.Exit(1)
+		code := execErrorCode(err)
+		fatalf(code, "setting hostname: %v", err)
 	}
 	if err := mount(); err != nil {
-		fmt.Printf("mounting filesystems: %v", err)
-		os.Exit(1)
+		code := execErrorCode(err)
+		fatalf(code, "mounting filesystems: %v", err)
 	}
 
 	cmd := exec.Command(os.Args[2], os.Args[3:]...)
+	cmd.Env = []string{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=/root",
+		"TERM=" + os.Getenv("TERM"),
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
-	err := cmd.Run()
-	code, ok := exitCode(err)
-	if !ok {
-		fmt.Fprintf(os.Stderr, "running command: %v\n", err)
-		os.Exit(127)
-	}
-	os.Exit(code)
+	err := syscall.Exec(cmd.Path, cmd.Args, cmd.Env)
+	code := execErrorCode(err)
+	fatalf(code, "running command: %v", err)
 }
 
 func exitCode(err error) (code int, ok bool) {
@@ -64,4 +70,16 @@ func exitCode(err error) (code int, ok bool) {
 		return 128 + int(ws.Signal()), true
 	}
 	return exitErr.ExitCode(), true
+}
+
+func execErrorCode(err error) int {
+	if errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) {
+		return 127
+	}
+	return 126
+}
+
+func fatalf(code int, format string, args ...any) {
+	fmt.Fprintf(os.Stderr, "pod: "+format+"\n", args...)
+	os.Exit(code)
 }

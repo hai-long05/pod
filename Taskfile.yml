@@ -9,6 +9,11 @@ tasks:
       - go build -o bin/pod ./cmd/pod
       - sudo ./bin/pod {{.CLI_ARGS}}
 
+  build:
+    desc: Build the project
+    cmds:
+      - go build -o bin/pod ./cmd/pod
+
   fmt:
     desc: Format the code
     cmds:

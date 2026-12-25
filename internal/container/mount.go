@@ -1,40 +1,83 @@
 package container
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 )
 
-const (
-	rootfsDir     = "/var/lib/pod/rootfs"
-	hostrootfsDir = "hostrootfs"
-)
+type mnt struct {
+	source, target, fstype string
+	flags                  uintptr
+	data                   string
+}
+
+type devNode struct {
+	path string
+	mode uint32
+	dev  int
+}
 
 func mount() error {
 	if err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, ""); err != nil {
-		return err
+		return fmt.Errorf("making / private: %w", err)
 	}
 	if err := syscall.Mount(rootfsDir, rootfsDir, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
-		return err
+		return fmt.Errorf("bind mounting rootfs: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Join(rootfsDir, hostrootfsDir), 0o700); err != nil {
-		return err
+
+	mounts := []mnt{
+		{"proc", "proc", "proc", syscall.MS_NOSUID | syscall.MS_NOEXEC | syscall.MS_NODEV, ""},
+		{"sysfs", "sys", "sysfs", syscall.MS_NOSUID | syscall.MS_NOEXEC | syscall.MS_NODEV | syscall.MS_RDONLY, ""},
+		{"tmpfs", "dev", "tmpfs", syscall.MS_NOSUID | syscall.MS_STRICTATIME, "mode=755"},
 	}
-	if err := syscall.PivotRoot(rootfsDir, filepath.Join(rootfsDir, hostrootfsDir)); err != nil {
-		return err
+	for _, m := range mounts {
+		if err := syscall.Mount(m.source, filepath.Join(rootfsDir, m.target), m.fstype, m.flags, m.data); err != nil {
+			return fmt.Errorf("mounting /%s: %w", m.target, err)
+		}
+	}
+	if err := setupDev(); err != nil {
+		return fmt.Errorf("setting up dev nodes: %w", err)
+	}
+
+	oldRoot := filepath.Join(rootfsDir, hostrootfsDir)
+	if err := os.MkdirAll(oldRoot, 0o700); err != nil {
+		return fmt.Errorf("creating old root dir: %w", err)
+	}
+	if err := syscall.PivotRoot(rootfsDir, oldRoot); err != nil {
+		return fmt.Errorf("pivot_root: %w", err)
 	}
 	if err := os.Chdir("/"); err != nil {
-		return err
+		return fmt.Errorf("chdir /: %w", err)
 	}
-	if err := syscall.Unmount(filepath.Join("/", hostrootfsDir), syscall.MNT_DETACH); err != nil {
-		return err
+	if err := syscall.Unmount("/"+hostrootfsDir, syscall.MNT_DETACH); err != nil {
+		return fmt.Errorf("unmounting old root: %w", err)
 	}
-	if err := os.Remove(filepath.Join("/", hostrootfsDir)); err != nil {
-		return err
+	if err := os.Remove("/" + hostrootfsDir); err != nil {
+		return fmt.Errorf("removing old root dir: %w", err)
 	}
-	if err := syscall.Mount("proc", "/proc", "proc", 0, ""); err != nil {
-		return err
+	return nil
+}
+
+func setupDev() error {
+	devNodes := []devNode{
+		{"/dev/null", 0o666 | syscall.S_IFCHR, int((1 << 8) | 3)},
+		{"/dev/zero", 0o666 | syscall.S_IFCHR, int((1 << 8) | 5)},
+		{"/dev/full", 0o666 | syscall.S_IFCHR, int((1 << 8) | 7)},
+		{"/dev/random", 0o666 | syscall.S_IFCHR, int((1 << 8) | 8)},
+		{"/dev/urandom", 0o666 | syscall.S_IFCHR, int((1 << 8) | 9)},
+		{"/dev/tty", 0o666 | syscall.S_IFCHR, int((5 << 8))},
+	}
+
+	for _, node := range devNodes {
+		path := filepath.Join(rootfsDir, node.path)
+		if err := syscall.Mknod(path, node.mode, node.dev); err != nil {
+			return fmt.Errorf("creating %s: %w", node.path, err)
+		}
+		if err := os.Chmod(path, 0o666); err != nil {
+			return fmt.Errorf("chmod %s: %w", path, err)
+		}
 	}
 
 	return nil
