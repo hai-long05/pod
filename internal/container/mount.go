@@ -4,118 +4,110 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
-type mnt struct {
-	source, target, fstype string
-	flags                  uintptr
-	data                   string
-}
-
-type devNode struct {
-	path string
-	mode uint32
-	dev  int
-}
-
-type devSymlink struct {
-	oldname, newname string
-}
-
-func mount(containerID string) error {
-	if err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, ""); err != nil {
+func setupRootfs(containerID string) error {
+	if err := unix.Mount("", "/", "", unix.MS_PRIVATE|unix.MS_REC, ""); err != nil {
 		return fmt.Errorf("making / private: %w", err)
 	}
-	if err := mountOverlay(containerID); err != nil {
+
+	rootfs, err := mountOverlayRootfs(containerID)
+	if err != nil {
 		return err
 	}
-	containerPath := filepath.Join(PodRootDir, "containers", containerID, "merged")
-
-	mounts := []mnt{
-		{"proc", "proc", "proc", syscall.MS_NOSUID | syscall.MS_NOEXEC | syscall.MS_NODEV, ""},
-		{"sysfs", "sys", "sysfs", syscall.MS_NOSUID | syscall.MS_NOEXEC | syscall.MS_NODEV | syscall.MS_RDONLY, ""},
-		{"tmpfs", "dev", "tmpfs", syscall.MS_NOSUID | syscall.MS_STRICTATIME, "mode=755"},
+	if err := mountSystemDirs(rootfs); err != nil {
+		return err
 	}
-	for _, m := range mounts {
-		if err := syscall.Mount(m.source, filepath.Join(containerPath, m.target), m.fstype, m.flags, m.data); err != nil {
-			return fmt.Errorf("mounting /%s: %w", m.target, err)
-		}
-	}
-	if err := setupDev(containerID); err != nil {
+	if err := populateDev(rootfs); err != nil {
 		return fmt.Errorf("setting up dev nodes: %w", err)
 	}
 
-	oldRoot := filepath.Join(containerPath, hostrootfsDir)
-	if err := os.MkdirAll(oldRoot, 0o700); err != nil {
-		return fmt.Errorf("creating old root dir: %w", err)
+	return pivotRoot(rootfs)
+}
+
+func mountOverlayRootfs(containerID string) (string, error) {
+	containerDir := filepath.Join(RootDir, "containers", containerID)
+	lowerDir := filepath.Join(RootDir, "layers", "alpine")
+	upperDir := filepath.Join(containerDir, "upper")
+	workDir := filepath.Join(containerDir, "work")
+	rootfs := filepath.Join(containerDir, "merged")
+
+	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", lowerDir, upperDir, workDir)
+	if err := unix.Mount("overlay", rootfs, "overlay", unix.MS_NODEV, opts); err != nil {
+		return "", fmt.Errorf("mount overlay (%s): %w", opts, err)
 	}
-	if err := syscall.PivotRoot(containerPath, oldRoot); err != nil {
-		return fmt.Errorf("pivot_root: %w", err)
+
+	return rootfs, nil
+}
+
+func mountSystemDirs(rootfs string) error {
+	mounts := []struct {
+		source, target, fstype string
+		flags                  uintptr
+		data                   string
+	}{
+		{"proc", "proc", "proc", unix.MS_NOSUID | unix.MS_NOEXEC | unix.MS_NODEV, ""},
+		{"sysfs", "sys", "sysfs", unix.MS_NOSUID | unix.MS_NOEXEC | unix.MS_NODEV | unix.MS_RDONLY, ""},
+		{"tmpfs", "dev", "tmpfs", unix.MS_NOSUID | unix.MS_STRICTATIME, "mode=755"},
 	}
-	if err := os.Chdir("/"); err != nil {
-		return fmt.Errorf("chdir /: %w", err)
+	for _, m := range mounts {
+		if err := unix.Mount(m.source, filepath.Join(rootfs, m.target), m.fstype, m.flags, m.data); err != nil {
+			return fmt.Errorf("mounting /%s: %w", m.target, err)
+		}
 	}
-	if err := syscall.Unmount("/"+hostrootfsDir, syscall.MNT_DETACH); err != nil {
-		return fmt.Errorf("unmounting old root: %w", err)
-	}
-	if err := os.Remove("/" + hostrootfsDir); err != nil {
-		return fmt.Errorf("removing old root dir: %w", err)
-	}
+
 	return nil
 }
 
-func mountOverlay(containerID string) error {
-	containerPath := filepath.Join(PodRootDir, "containers", containerID)
-	mergedPath := filepath.Join(containerPath, "merged")
-	if err := os.MkdirAll(mergedPath, 0o700); err != nil {
-		return err
+func populateDev(rootfs string) error {
+	devDir := filepath.Join(rootfs, "dev")
+	nodes := []struct {
+		name         string
+		major, minor uint32
+	}{
+		{"null", 1, 3},
+		{"zero", 1, 5},
+		{"full", 1, 7},
+		{"random", 1, 8},
+		{"urandom", 1, 9},
+		{"tty", 5, 0},
 	}
-
-	lower := filepath.Join(PodRootDir, "layers", "alpine")
-	upper := filepath.Join(containerPath, "upper")
-	work := filepath.Join(containerPath, "work")
-	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", lower, upper, work)
-	if err := syscall.Mount("overlay", mergedPath, "overlay", syscall.MS_NODEV, opts); err != nil {
-		return fmt.Errorf("mount overlay (%s): %w", opts, err)
-	}
-
-	return nil
-}
-
-func setupDev(containerID string) error {
-	devNodes := []devNode{
-		{"/dev/null", 0o666 | syscall.S_IFCHR, int((1 << 8) | 3)},
-		{"/dev/zero", 0o666 | syscall.S_IFCHR, int((1 << 8) | 5)},
-		{"/dev/full", 0o666 | syscall.S_IFCHR, int((1 << 8) | 7)},
-		{"/dev/random", 0o666 | syscall.S_IFCHR, int((1 << 8) | 8)},
-		{"/dev/urandom", 0o666 | syscall.S_IFCHR, int((1 << 8) | 9)},
-		{"/dev/tty", 0o666 | syscall.S_IFCHR, int((5 << 8))},
-	}
-
-	containerPath := filepath.Join(PodRootDir, "containers", containerID, "merged")
-	for _, node := range devNodes {
-		path := filepath.Join(containerPath, node.path)
-		if err := syscall.Mknod(path, node.mode, node.dev); err != nil {
-			return fmt.Errorf("creating %s: %w", node.path, err)
+	for _, n := range nodes {
+		path := filepath.Join(devDir, n.name)
+		if err := unix.Mknod(path, unix.S_IFCHR|0o666, int(unix.Mkdev(n.major, n.minor))); err != nil {
+			return fmt.Errorf("mknod %s: %w", path, err)
 		}
 		if err := os.Chmod(path, 0o666); err != nil {
-			return fmt.Errorf("chmod %s: %w", path, err)
+			return err
 		}
 	}
 
-	devSymlinks := []devSymlink{
-		{"/proc/self/fd", "/dev/fd"},
-		{"/proc/self/fd/0", "/dev/stdin"},
-		{"/proc/self/fd/1", "/dev/stdout"},
-		{"/proc/self/fd/2", "/dev/stderr"},
+	links := []struct{ name, target string }{
+		{"fd", "/proc/self/fd"},
+		{"stdin", "/proc/self/fd/0"},
+		{"stdout", "/proc/self/fd/1"},
+		{"stderr", "/proc/self/fd/2"},
 	}
-	for _, link := range devSymlinks {
-		newPath := filepath.Join(containerPath, link.newname)
-		if err := os.Symlink(link.oldname, newPath); err != nil {
-			return fmt.Errorf("creating symlink %s -> %s: %w", newPath, link.oldname, err)
+	for _, l := range links {
+		if err := os.Symlink(l.target, filepath.Join(devDir, l.name)); err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+func pivotRoot(rootfs string) error {
+	if err := os.Chdir(rootfs); err != nil {
+		return err
+	}
+	if err := unix.PivotRoot(".", "."); err != nil {
+		return fmt.Errorf("pivot_root: %w", err)
+	}
+	if err := unix.Unmount(".", unix.MNT_DETACH); err != nil {
+		return fmt.Errorf("unmounting old root: %w", err)
+	}
+	return os.Chdir("/")
 }

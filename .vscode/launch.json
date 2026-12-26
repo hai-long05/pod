@@ -7,7 +7,7 @@
             "request": "launch",
             "mode": "auto",
             "program": "${workspaceFolder}/cmd/pod",
-            "args": ["run", "hostname",],
+            "args": ["run", "hostname"],
             "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
             "asRoot": true
