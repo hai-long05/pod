@@ -1,9 +1,8 @@
-package container
+package image
 
 import (
 	"archive/tar"
 	"compress/gzip"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,46 +10,7 @@ import (
 	"path/filepath"
 )
 
-func setupRootfs(rootfsDir string) error {
-	rootfsDir = filepath.Clean(rootfsDir)
-
-	if _, err := os.Stat(rootfsDir); err == nil {
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("checking rootfs directory: %w", err)
-	}
-
-	parent := filepath.Dir(rootfsDir)
-	if err := os.MkdirAll(parent, 0o700); err != nil {
-		return fmt.Errorf("creating parent directory: %w", err)
-	}
-
-	workDir, err := os.MkdirTemp(parent, ".rootfs-*")
-	if err != nil {
-		return fmt.Errorf("creating temp directory: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(workDir) }()
-
-	imagePath := filepath.Join(workDir, "alpine.tar.gz")
-	if err := download(alpineURL, imagePath); err != nil {
-		return fmt.Errorf("downloading alpine image: %w", err)
-	}
-
-	stagingDir := filepath.Join(workDir, "rootfs")
-	if err := os.Mkdir(stagingDir, 0o700); err != nil {
-		return fmt.Errorf("creating staging directory: %w", err)
-	}
-	if err := extract(imagePath, stagingDir); err != nil {
-		return fmt.Errorf("extracting alpine image: %w", err)
-	}
-
-	if err := os.Rename(stagingDir, rootfsDir); err != nil {
-		return fmt.Errorf("installing rootfs: %w", err)
-	}
-	return nil
-}
-
-func download(imageURL, dest string) error {
+func Download(imageURL, dest string) error {
 	out, err := os.Create(dest)
 	if err != nil {
 		return err
@@ -74,11 +34,12 @@ func download(imageURL, dest string) error {
 	return nil
 }
 
-func extract(imagePath, dest string) error {
-	file, err := os.Open(imagePath)
+func Extract(path, dest string) error {
+	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = file.Close() }()
 	gzr, err := gzip.NewReader(file)
 	if err != nil {
 		return err

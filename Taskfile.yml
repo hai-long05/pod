@@ -24,3 +24,8 @@ tasks:
     cmds:
       - golangci-lint fmt --diff
       - golangci-lint run
+
+  reset:
+    desc: Reset the pod directory
+    cmds:
+      - sudo rm -rf /var/lib/pod

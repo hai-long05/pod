@@ -23,13 +23,14 @@ type devSymlink struct {
 	oldname, newname string
 }
 
-func mount() error {
+func mount(containerID string) error {
 	if err := syscall.Mount("", "/", "", syscall.MS_PRIVATE|syscall.MS_REC, ""); err != nil {
 		return fmt.Errorf("making / private: %w", err)
 	}
-	if err := syscall.Mount(rootfsDir, rootfsDir, "", syscall.MS_BIND|syscall.MS_REC, ""); err != nil {
-		return fmt.Errorf("bind mounting rootfs: %w", err)
+	if err := mountOverlay(containerID); err != nil {
+		return err
 	}
+	containerPath := filepath.Join(PodRootDir, "containers", containerID, "merged")
 
 	mounts := []mnt{
 		{"proc", "proc", "proc", syscall.MS_NOSUID | syscall.MS_NOEXEC | syscall.MS_NODEV, ""},
@@ -37,19 +38,19 @@ func mount() error {
 		{"tmpfs", "dev", "tmpfs", syscall.MS_NOSUID | syscall.MS_STRICTATIME, "mode=755"},
 	}
 	for _, m := range mounts {
-		if err := syscall.Mount(m.source, filepath.Join(rootfsDir, m.target), m.fstype, m.flags, m.data); err != nil {
+		if err := syscall.Mount(m.source, filepath.Join(containerPath, m.target), m.fstype, m.flags, m.data); err != nil {
 			return fmt.Errorf("mounting /%s: %w", m.target, err)
 		}
 	}
-	if err := setupDev(); err != nil {
+	if err := setupDev(containerID); err != nil {
 		return fmt.Errorf("setting up dev nodes: %w", err)
 	}
 
-	oldRoot := filepath.Join(rootfsDir, hostrootfsDir)
+	oldRoot := filepath.Join(containerPath, hostrootfsDir)
 	if err := os.MkdirAll(oldRoot, 0o700); err != nil {
 		return fmt.Errorf("creating old root dir: %w", err)
 	}
-	if err := syscall.PivotRoot(rootfsDir, oldRoot); err != nil {
+	if err := syscall.PivotRoot(containerPath, oldRoot); err != nil {
 		return fmt.Errorf("pivot_root: %w", err)
 	}
 	if err := os.Chdir("/"); err != nil {
@@ -64,7 +65,25 @@ func mount() error {
 	return nil
 }
 
-func setupDev() error {
+func mountOverlay(containerID string) error {
+	containerPath := filepath.Join(PodRootDir, "containers", containerID)
+	mergedPath := filepath.Join(containerPath, "merged")
+	if err := os.MkdirAll(mergedPath, 0o700); err != nil {
+		return err
+	}
+
+	lower := filepath.Join(PodRootDir, "layers", "alpine")
+	upper := filepath.Join(containerPath, "upper")
+	work := filepath.Join(containerPath, "work")
+	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", lower, upper, work)
+	if err := syscall.Mount("overlay", mergedPath, "overlay", syscall.MS_NODEV, opts); err != nil {
+		return fmt.Errorf("mount overlay (%s): %w", opts, err)
+	}
+
+	return nil
+}
+
+func setupDev(containerID string) error {
 	devNodes := []devNode{
 		{"/dev/null", 0o666 | syscall.S_IFCHR, int((1 << 8) | 3)},
 		{"/dev/zero", 0o666 | syscall.S_IFCHR, int((1 << 8) | 5)},
@@ -74,8 +93,9 @@ func setupDev() error {
 		{"/dev/tty", 0o666 | syscall.S_IFCHR, int((5 << 8))},
 	}
 
+	containerPath := filepath.Join(PodRootDir, "containers", containerID, "merged")
 	for _, node := range devNodes {
-		path := filepath.Join(rootfsDir, node.path)
+		path := filepath.Join(containerPath, node.path)
 		if err := syscall.Mknod(path, node.mode, node.dev); err != nil {
 			return fmt.Errorf("creating %s: %w", node.path, err)
 		}
@@ -91,7 +111,7 @@ func setupDev() error {
 		{"/proc/self/fd/2", "/dev/stderr"},
 	}
 	for _, link := range devSymlinks {
-		newPath := filepath.Join(rootfsDir, link.newname)
+		newPath := filepath.Join(containerPath, link.newname)
 		if err := os.Symlink(link.oldname, newPath); err != nil {
 			return fmt.Errorf("creating symlink %s -> %s: %w", newPath, link.oldname, err)
 		}
