@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/hai-long05/pod/internal/container"
+	"github.com/hai-long05/pod/internal/image"
 	"github.com/spf13/cobra"
 )
 
@@ -23,17 +24,8 @@ var podCmd = &cobra.Command{
 	},
 }
 
-var runCmd = &cobra.Command{
-	Use:   "run [flags] <command> [args]",
-	Short: "Run a command in a new container",
-	Args:  cobra.MinimumNArgs(1),
-	RunE: func(cmd *cobra.Command, args []string) error {
-		return container.Run(args)
-	},
-}
-
 var childCmd = &cobra.Command{
-	Use:                "child [args]",
+	Use:                "child <image> [args]",
 	Hidden:             true,
 	DisableFlagParsing: true,
 	PreRun: func(cmd *cobra.Command, args []string) {
@@ -47,9 +39,28 @@ var childCmd = &cobra.Command{
 	},
 }
 
+var runCmd = &cobra.Command{
+	Use:   "run [flags] <image> <command> [args]",
+	Short: "Run a command in a new container",
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return container.Run(args)
+	},
+}
+
+var pullCmd = &cobra.Command{
+	Use:   "pull <image>",
+	Short: "Pull the specified image",
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+
+		return image.Pull(args[0])
+	},
+}
+
 func Execute() error {
 	runCmd.Flags().SetInterspersed(false)
 
-	podCmd.AddCommand(runCmd, childCmd)
+	podCmd.AddCommand(childCmd, runCmd, pullCmd)
 	return podCmd.Execute()
 }

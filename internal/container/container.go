@@ -10,18 +10,19 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/hai-long05/pod/internal/image"
 	"golang.org/x/sys/unix"
 )
 
 const (
 	RootDir   = "/var/lib/pod"
-	path      = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	alpineURL = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
 )
 
 type RuntimeConfig struct {
-	Command     []string `json:"command"`
-	ContainerID string   `json:"containerId"`
+	Command      []string `json:"command"`
+	ContainerID  string   `json:"containerId"`
+	ImageDigests []string `json:"imageDigest"`
 }
 
 func Run(args []string) error {
@@ -35,6 +36,10 @@ func Run(args []string) error {
 	if err := prepare(containerID); err != nil {
 		return fmt.Errorf("preparing container: %w", err)
 	}
+	imageDigests, err := image.Lookup(args[0])
+	if err != nil {
+		return fmt.Errorf("Lookup image: %w", err)
+	}
 
 	cmd := exec.Command("/proc/self/exe", "child")
 	cmd.SysProcAttr = &unix.SysProcAttr{
@@ -42,7 +47,7 @@ func Run(args []string) error {
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
-	runtimeCfg := RuntimeConfig{Command: args, ContainerID: containerID}
+	runtimeCfg := RuntimeConfig{Command: args[1:], ContainerID: containerID, ImageDigests: imageDigests}
 	return run(cmd, runtimeCfg)
 }
 
@@ -57,10 +62,10 @@ func Child() error {
 	if err := unix.Sethostname([]byte(runtimeCfg.ContainerID[:12])); err != nil {
 		return fmt.Errorf("setting hostname: %w", err)
 	}
-	if err := setupRootfs(runtimeCfg.ContainerID); err != nil {
+	if err := setupRootfs(runtimeCfg.ContainerID, runtimeCfg.ImageDigests); err != nil {
 		return fmt.Errorf("setting up rootfs: %w", err)
 	}
-
+	path := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 	if err := os.Setenv("PATH", path); err != nil {
 		return fmt.Errorf("setting PATH: %w", err)
 	}

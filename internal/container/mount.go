@@ -4,16 +4,17 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
-func setupRootfs(containerID string) error {
+func setupRootfs(containerID string, imageDigests []string) error {
 	if err := unix.Mount("", "/", "", unix.MS_PRIVATE|unix.MS_REC, ""); err != nil {
 		return fmt.Errorf("making / private: %w", err)
 	}
 
-	rootfs, err := mountOverlayRootfs(containerID)
+	rootfs, err := mountOverlayRootfs(containerID, imageDigests)
 	if err != nil {
 		return err
 	}
@@ -27,14 +28,19 @@ func setupRootfs(containerID string) error {
 	return pivotRoot(rootfs)
 }
 
-func mountOverlayRootfs(containerID string) (string, error) {
+func mountOverlayRootfs(containerID string, imageDigests []string) (string, error) {
 	containerDir := filepath.Join(RootDir, "containers", containerID)
-	lowerDir := filepath.Join(RootDir, "layers", "alpine")
 	upperDir := filepath.Join(containerDir, "upper")
 	workDir := filepath.Join(containerDir, "work")
 	rootfs := filepath.Join(containerDir, "merged")
 
-	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", lowerDir, upperDir, workDir)
+	var lowerDirs []string
+	for _, d := range imageDigests {
+		dir := filepath.Join(RootDir, "layers", d)
+		lowerDirs = append(lowerDirs, dir)
+	}
+
+	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", strings.Join(lowerDirs, ":"), upperDir, workDir)
 	if err := unix.Mount("overlay", rootfs, "overlay", unix.MS_NODEV, opts); err != nil {
 		return "", fmt.Errorf("mount overlay (%s): %w", opts, err)
 	}
