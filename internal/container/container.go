@@ -6,16 +6,17 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
 const (
-	RootDir       = "/var/lib/pod"
-	hostrootfsDir = "hostrootfs"
-	path          = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	alpineURL     = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
+	RootDir   = "/var/lib/pod"
+	path      = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	alpineURL = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
 )
 
 type RuntimeConfig struct {
@@ -25,6 +26,12 @@ type RuntimeConfig struct {
 
 func Run(args []string) error {
 	containerID := generateContainerID()
+	defer func() {
+		containerDir := filepath.Join(RootDir, "containers", containerID)
+		if err := os.RemoveAll(containerDir); err != nil {
+			fmt.Fprintf(os.Stderr, "pod: removing container dir: %v \n", err)
+		}
+	}()
 	if err := prepare(containerID); err != nil {
 		return fmt.Errorf("preparing container: %w", err)
 	}
@@ -45,12 +52,13 @@ func Child() error {
 	if err := json.UnmarshalRead(f, &runtimeCfg); err != nil {
 		return fmt.Errorf("unmarschal configs: %w", err)
 	}
+	_ = f.Close()
+
 	if err := unix.Sethostname([]byte(runtimeCfg.ContainerID[:12])); err != nil {
 		return fmt.Errorf("setting hostname: %w", err)
 	}
 	if err := setupRootfs(runtimeCfg.ContainerID); err != nil {
 		return fmt.Errorf("setting up rootfs: %w", err)
-
 	}
 
 	if err := os.Setenv("PATH", path); err != nil {
@@ -70,17 +78,39 @@ func Child() error {
 }
 
 func run(cmd *exec.Cmd, runtimeCfg RuntimeConfig) error {
-	r, w, _ := os.Pipe()
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, unix.SIGTERM, unix.SIGINT)
+	r, w, err := os.Pipe()
+	if err != nil {
+		return err
+	}
 	cmd.ExtraFiles = []*os.File{r}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	r.Close()
+	_ = r.Close()
+	go func(cmd *exec.Cmd, sigChan chan os.Signal) {
+		sigintCount := 0
+		for sig := range sigChan {
+			switch sig {
+			case unix.SIGTERM:
+				_ = cmd.Process.Signal(sig)
+			case unix.SIGINT:
+				if sigintCount > 0 {
+					_ = cmd.Process.Kill()
+				}
+				sigintCount++
+			}
+		}
+	}(cmd, sigChan)
+
 	if err := json.MarshalWrite(w, runtimeCfg); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
 		return err
 	}
-	w.Close()
-	err := cmd.Wait()
+	_ = w.Close()
+	err = cmd.Wait()
 	if err == nil {
 		return nil
 	}

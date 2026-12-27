@@ -33,7 +33,7 @@ var runCmd = &cobra.Command{
 }
 
 var childCmd = &cobra.Command{
-	Use:                "child <container_id> <command> [args]",
+	Use:                "child [args]",
 	Hidden:             true,
 	DisableFlagParsing: true,
 	PreRun: func(cmd *cobra.Command, args []string) {
