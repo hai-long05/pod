@@ -72,10 +72,10 @@ func Child() error {
 func run(cmd *exec.Cmd, runtimeCfg RuntimeConfig) error {
 	r, w, _ := os.Pipe()
 	cmd.ExtraFiles = []*os.File{r}
-	r.Close()
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	r.Close()
 	if err := json.MarshalWrite(w, runtimeCfg); err != nil {
 		return err
 	}
