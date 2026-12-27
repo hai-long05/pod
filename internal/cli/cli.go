@@ -43,7 +43,7 @@ var childCmd = &cobra.Command{
 		}
 	},
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return container.Child(args[0], args[1:])
+		return container.Child()
 	},
 }
 
