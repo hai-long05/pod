@@ -29,7 +29,7 @@ func Run(args []string) error {
 		return fmt.Errorf("preparing container: %w", err)
 	}
 
-	cmd := exec.Command("/proc/self/exe", append([]string{"child"})...)
+	cmd := exec.Command("/proc/self/exe", "child")
 	cmd.SysProcAttr = &unix.SysProcAttr{
 		Cloneflags: unix.CLONE_NEWUTS | unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC,
 	}
