@@ -55,7 +55,7 @@ func Lookup(image string) (*Image, error) {
 func lookupImage(ref name.Reference) (v1.Image, error) {
 	store, err := layout.FromPath(rootDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("opening store: %w", err)

@@ -94,7 +94,7 @@ func Child() error {
 		return commandError(err)
 	}
 
-	return commandError(fmt.Errorf("exec %s: %w", bin, unix.Exec(bin, runtimeCfg.Command, runtimeCfg.Env)))
+	return commandError(fmt.Errorf("exec %s: %w", bin, unix.Exec(bin, runtimeCfg.Command, os.Environ())))
 }
 
 func run(cmd *exec.Cmd, runtimeCfg RuntimeConfig) error {

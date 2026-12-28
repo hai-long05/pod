@@ -60,7 +60,9 @@ func RemoveImage(image string) error {
 	if err != nil {
 		return fmt.Errorf("opening store: %w", err)
 	}
-	store.RemoveDescriptors(match.Name(ref.Name()))
+	if err := store.RemoveDescriptors(match.Name(ref.Name())); err != nil {
+		return fmt.Errorf("removing descriptor: %w", err)
+	}
 
 	if err := removeUnused(store); err != nil {
 		return fmt.Errorf("remove unused layers: %w", err)

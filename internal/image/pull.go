@@ -10,7 +10,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
-	"github.com/google/go-containerregistry/pkg/v1/match"
+	"github.com/google/go-containerregistry/pkg/v1/partial"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
@@ -43,8 +43,12 @@ func Pull(image string) error {
 	if err != nil {
 		return fmt.Errorf("getting remote image: %w", err)
 	}
-	if err := saveToStore(img, ref); err != nil {
-		return err
+	store, err := openStore()
+	if err != nil {
+		return fmt.Errorf("opening store: %w", err)
+	}
+	if err := store.WriteImage(img); err != nil {
+		return fmt.Errorf("downloading image: %w", err)
 	}
 
 	paths, err := layerPaths(img)
@@ -52,27 +56,61 @@ func Pull(image string) error {
 		return err
 	}
 	for _, path := range paths {
-		dest := filepath.Join(rootDir, "layers", filepath.Base(path))
-		if err := extract(path, dest); err != nil {
-			return fmt.Errorf("extracting %s archive: %w", path, err)
+		if err := installLayer(path); err != nil {
+			return fmt.Errorf("installing layer %s: %w", filepath.Base(path), err)
 		}
 	}
 
-	return nil
+	return addToIndex(store, img, ref)
 }
 
-func saveToStore(img v1.Image, image name.Reference) error {
-	store, err := layout.FromPath(rootDir)
-	if err != nil {
-		store, err = layout.Write(rootDir, empty.Index)
-		if err != nil {
-			return err
-		}
+func installLayer(archive string) error {
+	dest := filepath.Join(rootDir, "layers", filepath.Base(archive))
+	if _, err := os.Stat(dest); err == nil {
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
-	return store.ReplaceImage(img, match.Name(image.Name()),
-		layout.WithAnnotations(map[string]string{
-			"org.opencontainers.image.ref.name": image.Name(),
-		}))
+
+	tmpRoot := filepath.Join(rootDir, "tmp")
+	if err := os.MkdirAll(tmpRoot, 0o700); err != nil {
+		return err
+	}
+	tmpDir, err := os.MkdirTemp(tmpRoot, "layer-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	staging := filepath.Join(tmpDir, "rootfs")
+	if err := extract(archive, staging); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return err
+	}
+
+	return os.Rename(staging, dest)
+}
+
+func openStore() (layout.Path, error) {
+	store, err := layout.FromPath(rootDir)
+	if errors.Is(err, os.ErrNotExist) {
+		return layout.Write(rootDir, empty.Index)
+	}
+	return store, err
+}
+
+func addToIndex(store layout.Path, img v1.Image, ref name.Reference) error {
+	desc, err := partial.Descriptor(img)
+	if err != nil {
+		return fmt.Errorf("describing image: %w", err)
+	}
+	if desc.Annotations == nil {
+		desc.Annotations = make(map[string]string)
+	}
+	desc.Annotations[refNameAnnotation] = ref.Name()
+	return store.AppendDescriptor(*desc)
 }
 
 func layerPaths(img v1.Image) ([]string, error) {
