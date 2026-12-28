@@ -1,6 +1,7 @@
 package container
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -62,8 +63,10 @@ func mountSystemDirs(rootfs string) error {
 	}
 	for _, m := range mounts {
 		target := filepath.Join(rootfs, m.target)
-		if err := os.Mkdir(target, 0o700); err != nil {
-			return err
+		if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(target, 0o700); err != nil {
+				return err
+			}
 		}
 		if err := unix.Mount(m.source, filepath.Join(rootfs, m.target), m.fstype, m.flags, m.data); err != nil {
 			return fmt.Errorf("mounting /%s: %w", m.target, err)
