@@ -1,8 +1,11 @@
 package image
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -65,7 +68,20 @@ func Pull(image string) error {
 }
 
 func installLayer(archive string) error {
-	dest := filepath.Join(rootDir, "layers", filepath.Base(archive))
+	base := filepath.Base(archive)
+	hash, err := hashFile(archive)
+	if err != nil {
+		return err
+	}
+	if hash != base {
+		if err := os.RemoveAll(archive); err != nil {
+			return err
+		}
+
+		return fmt.Errorf("blob is corrupt (sha256 %s), removed it: pull again", hash)
+	}
+
+	dest := filepath.Join(rootDir, "layers", base)
 	if _, err := os.Stat(dest); err == nil {
 		return nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -128,4 +144,19 @@ func layerPaths(img v1.Image) ([]string, error) {
 		paths = append(paths, filepath.Join(blobDir, digest.Hex))
 	}
 	return paths, nil
+}
+
+func hashFile(file string) (string, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

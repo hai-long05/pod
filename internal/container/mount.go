@@ -61,6 +61,10 @@ func mountSystemDirs(rootfs string) error {
 		{"tmpfs", "dev", "tmpfs", unix.MS_NOSUID | unix.MS_STRICTATIME, "mode=755"},
 	}
 	for _, m := range mounts {
+		target := filepath.Join(rootfs, m.target)
+		if err := os.Mkdir(target, 0o700); err != nil {
+			return err
+		}
 		if err := unix.Mount(m.source, filepath.Join(rootfs, m.target), m.fstype, m.flags, m.data); err != nil {
 			return fmt.Errorf("mounting /%s: %w", m.target, err)
 		}

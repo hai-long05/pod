@@ -150,7 +150,7 @@ func setupEnv(imageEnv []string) error {
 	defaults := []string{
 		"PATH=" + defaultPath,
 		"HOME=/root",
-		"TERM=" + os.Getenv("TERM"), // read before Clearenv
+		"TERM=" + os.Getenv("TERM"),
 	}
 	os.Clearenv()
 
