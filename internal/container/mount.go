@@ -1,19 +1,22 @@
 package container
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
-func setupRootfs(containerID string) error {
+func setupRootfs(containerID string, imageLayers []string) error {
 	if err := unix.Mount("", "/", "", unix.MS_PRIVATE|unix.MS_REC, ""); err != nil {
 		return fmt.Errorf("making / private: %w", err)
 	}
 
-	rootfs, err := mountOverlayRootfs(containerID)
+	rootfs, err := mountOverlayRootfs(containerID, imageLayers)
 	if err != nil {
 		return err
 	}
@@ -27,14 +30,20 @@ func setupRootfs(containerID string) error {
 	return pivotRoot(rootfs)
 }
 
-func mountOverlayRootfs(containerID string) (string, error) {
+func mountOverlayRootfs(containerID string, imageLayers []string) (string, error) {
 	containerDir := filepath.Join(RootDir, "containers", containerID)
-	lowerDir := filepath.Join(RootDir, "layers", "alpine")
 	upperDir := filepath.Join(containerDir, "upper")
 	workDir := filepath.Join(containerDir, "work")
 	rootfs := filepath.Join(containerDir, "merged")
 
-	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", lowerDir, upperDir, workDir)
+	var lowerDirs []string
+	for _, d := range imageLayers {
+		dir := filepath.Join(RootDir, "layers", d)
+		lowerDirs = append(lowerDirs, dir)
+	}
+	slices.Reverse(lowerDirs)
+
+	opts := fmt.Sprintf("lowerdir=%s,upperdir=%s,workdir=%s", strings.Join(lowerDirs, ":"), upperDir, workDir)
 	if err := unix.Mount("overlay", rootfs, "overlay", unix.MS_NODEV, opts); err != nil {
 		return "", fmt.Errorf("mount overlay (%s): %w", opts, err)
 	}
@@ -53,6 +62,12 @@ func mountSystemDirs(rootfs string) error {
 		{"tmpfs", "dev", "tmpfs", unix.MS_NOSUID | unix.MS_STRICTATIME, "mode=755"},
 	}
 	for _, m := range mounts {
+		target := filepath.Join(rootfs, m.target)
+		if _, err := os.Stat(target); errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(target, 0o700); err != nil {
+				return err
+			}
+		}
 		if err := unix.Mount(m.source, filepath.Join(rootfs, m.target), m.fstype, m.flags, m.data); err != nil {
 			return fmt.Errorf("mounting /%s: %w", m.target, err)
 		}

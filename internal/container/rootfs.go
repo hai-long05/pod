@@ -4,15 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/hai-long05/pod/internal/image"
 )
 
 func prepare(containerID string) error {
-	if err := createOverlayDirs(containerID); err != nil {
-		return err
-	}
-	return image.Ensure(RootDir, "alpine", alpineURL)
+	return createOverlayDirs(containerID)
 }
 
 func createOverlayDirs(containerID string) error {

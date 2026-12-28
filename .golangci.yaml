@@ -8,6 +8,8 @@ linters:
   exclusions:
     paths:
       - ^rootfs/
+    presets:
+      - std-error-handling 
 
 formatters:
   enable:
