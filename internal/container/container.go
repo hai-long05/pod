@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/hai-long05/pod/internal/image"
@@ -15,14 +17,16 @@ import (
 )
 
 const (
-	RootDir   = "/var/lib/pod"
-	alpineURL = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/x86_64/alpine-minirootfs-3.25.1-x86_64.tar.gz"
+	RootDir     = "/var/lib/pod"
+	defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 )
 
 type RuntimeConfig struct {
-	Command      []string `json:"command"`
-	ContainerID  string   `json:"containerId"`
-	ImageDigests []string `json:"imageDigest"`
+	Command     []string `json:"command"`
+	ContainerID string   `json:"containerId"`
+	ImageLayers []string `json:"imageLayers"`
+	Env         []string `json:"env"`
+	WorkingDir  string   `json:"workingDir"`
 }
 
 func Run(args []string) error {
@@ -36,7 +40,7 @@ func Run(args []string) error {
 	if err := prepare(containerID); err != nil {
 		return fmt.Errorf("preparing container: %w", err)
 	}
-	imageDigests, err := image.Lookup(args[0])
+	img, err := image.Lookup(args[0])
 	if err != nil {
 		return fmt.Errorf("Lookup image: %w", err)
 	}
@@ -47,7 +51,15 @@ func Run(args []string) error {
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
-	runtimeCfg := RuntimeConfig{Command: args[1:], ContainerID: containerID, ImageDigests: imageDigests}
+	command := args[1:]
+	if len(command) == 0 {
+		command = img.Config.Cmd
+	}
+	command = append(img.Config.Entrypoint, command...)
+	if len(command) == 0 {
+		return fmt.Errorf("no command provided")
+	}
+	runtimeCfg := RuntimeConfig{Command: command, ContainerID: containerID, ImageLayers: img.Layers, Env: img.Config.Env, WorkingDir: img.Config.WorkingDir}
 	return run(cmd, runtimeCfg)
 }
 
@@ -62,24 +74,27 @@ func Child() error {
 	if err := unix.Sethostname([]byte(runtimeCfg.ContainerID[:12])); err != nil {
 		return fmt.Errorf("setting hostname: %w", err)
 	}
-	if err := setupRootfs(runtimeCfg.ContainerID, runtimeCfg.ImageDigests); err != nil {
+	if err := setupRootfs(runtimeCfg.ContainerID, runtimeCfg.ImageLayers); err != nil {
 		return fmt.Errorf("setting up rootfs: %w", err)
 	}
-	path := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	if err := os.Setenv("PATH", path); err != nil {
-		return fmt.Errorf("setting PATH: %w", err)
+
+	workingDir := runtimeCfg.WorkingDir
+	if workingDir == "" {
+		workingDir = "/"
+	}
+	if err := os.Chdir(workingDir); err != nil {
+		return fmt.Errorf("change to working dir: %w", err)
+	}
+
+	if err := setupEnv(runtimeCfg.Env); err != nil {
+		return fmt.Errorf("setting up environment: %w", err)
 	}
 	bin, err := exec.LookPath(runtimeCfg.Command[0])
 	if err != nil {
 		return commandError(err)
 	}
-	env := []string{
-		"PATH=" + path,
-		"HOME=/root",
-		"TERM=" + os.Getenv("TERM"),
-	}
 
-	return commandError(fmt.Errorf("exec %s: %w", bin, unix.Exec(bin, runtimeCfg.Command, env)))
+	return commandError(fmt.Errorf("exec %s: %w", bin, unix.Exec(bin, runtimeCfg.Command, runtimeCfg.Env)))
 }
 
 func run(cmd *exec.Cmd, runtimeCfg RuntimeConfig) error {
@@ -90,6 +105,7 @@ func run(cmd *exec.Cmd, runtimeCfg RuntimeConfig) error {
 		return err
 	}
 	cmd.ExtraFiles = []*os.File{r}
+
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -115,18 +131,37 @@ func run(cmd *exec.Cmd, runtimeCfg RuntimeConfig) error {
 		return err
 	}
 	_ = w.Close()
+
 	err = cmd.Wait()
 	if err == nil {
 		return nil
 	}
-
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
 		return fmt.Errorf("starting container: %w", err)
 	}
-
 	if ws, ok := exitErr.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
 		return &exitError{code: exitSignalBase + int(ws.Signal())}
 	}
 	return &exitError{code: exitErr.ExitCode()}
+}
+
+func setupEnv(imageEnv []string) error {
+	defaults := []string{
+		"PATH=" + defaultPath,
+		"HOME=/root",
+		"TERM=" + os.Getenv("TERM"), // read before Clearenv
+	}
+	os.Clearenv()
+
+	for _, entry := range slices.Concat(defaults, imageEnv) {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		if err := os.Setenv(key, value); err != nil {
+			return fmt.Errorf("setting %s: %w", key, err)
+		}
+	}
+	return nil
 }

@@ -32,7 +32,7 @@ func Pull(image string) error {
 		return fmt.Errorf("parsing image ref: %w", err)
 	}
 	localImg, err := lookupImage(ref)
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
 	if localImg != nil {
@@ -59,33 +59,6 @@ func Pull(image string) error {
 	}
 
 	return nil
-}
-
-func lookupImage(ref name.Reference) (v1.Image, error) {
-	store, err := layout.FromPath(rootDir)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("opening store: %w", err)
-	}
-
-	index, err := store.ImageIndex()
-	if err != nil {
-		return nil, fmt.Errorf("reading index: %w", err)
-	}
-	manifest, err := index.IndexManifest()
-	if err != nil {
-		return nil, fmt.Errorf("parsing index: %w", err)
-	}
-
-	matches := match.Name(ref.Name())
-	for _, desc := range manifest.Manifests {
-		if matches(desc) {
-			return store.Image(desc.Digest)
-		}
-	}
-	return nil, nil
 }
 
 func saveToStore(img v1.Image, image name.Reference) error {

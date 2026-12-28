@@ -53,14 +53,38 @@ var pullCmd = &cobra.Command{
 	Short: "Pull the specified image",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-
 		return image.Pull(args[0])
+	},
+}
+
+var listImagesCmd = &cobra.Command{
+	Use:   "images",
+	Short: "List all local images",
+	RunE: func(cmd *cobra.Command, args []string) error {
+		images, err := image.ListImages()
+		if err != nil {
+			return err
+		}
+		for _, img := range images {
+			fmt.Fprintln(cmd.OutOrStdout(), img)
+		}
+
+		return nil
+	},
+}
+
+var removeImageCmd = &cobra.Command{
+	Use:   "rmi <image>",
+	Short: "Remove the specified image",
+	Args:  cobra.MinimumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return image.RemoveImage(args[0])
 	},
 }
 
 func Execute() error {
 	runCmd.Flags().SetInterspersed(false)
 
-	podCmd.AddCommand(childCmd, runCmd, pullCmd)
+	podCmd.AddCommand(childCmd, runCmd, pullCmd, listImagesCmd, removeImageCmd)
 	return podCmd.Execute()
 }
