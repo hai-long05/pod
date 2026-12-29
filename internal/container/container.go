@@ -17,7 +17,8 @@ import (
 )
 
 const (
-	RootDir     = "/var/lib/pod"
+	rootDir     = "/var/lib/pod"
+	cgroupDir   = "/sys/fs/cgroup"
 	defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 )
 
@@ -29,25 +30,36 @@ type RuntimeConfig struct {
 	WorkingDir  string   `json:"workingDir"`
 }
 
-func Run(args []string) error {
+func Run(args []string, cgroupCfg CgroupConfigs) error {
 	containerID := generateContainerID()
+	cgroupContainerDir := filepath.Join(cgroupDir, containerID)
 	defer func() {
-		containerDir := filepath.Join(RootDir, "containers", containerID)
+		containerDir := filepath.Join(rootDir, "containers", containerID)
 		if err := os.RemoveAll(containerDir); err != nil {
-			fmt.Fprintf(os.Stderr, "pod: removing container dir: %v \n", err)
+			fmt.Fprintf(os.Stderr, "removing container dir: %v \n", err)
+		}
+		if err := os.RemoveAll(cgroupContainerDir); err != nil {
+			fmt.Fprintf(os.Stderr, "removing cgroup dir: %v \n", err)
 		}
 	}()
-	if err := prepare(containerID); err != nil {
+	if err := prepare(containerID, cgroupCfg); err != nil {
 		return fmt.Errorf("preparing container: %w", err)
 	}
 	img, err := image.Lookup(args[0])
 	if err != nil {
-		return fmt.Errorf("Lookup image: %w", err)
+		return fmt.Errorf("lookup image: %w", err)
 	}
 
+	cgroup, err := os.Open(cgroupContainerDir)
+	if err != nil {
+		return fmt.Errorf("opening cgroup dir: %w", err)
+	}
+	defer cgroup.Close()
 	cmd := exec.Command("/proc/self/exe", "child")
 	cmd.SysProcAttr = &unix.SysProcAttr{
-		Cloneflags: unix.CLONE_NEWUTS | unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC,
+		Cloneflags:  unix.CLONE_NEWUTS | unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWCGROUP,
+		UseCgroupFD: true,
+		CgroupFD:    int(cgroup.Fd()),
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 

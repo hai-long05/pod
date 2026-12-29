@@ -9,6 +9,13 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type Resource struct {
+	name         string
+	defaultValue string
+}
+
+var resources = [2]Resource{{name: "memory", defaultValue: ""}, {name: "pids-limit", defaultValue: ""}}
+
 var podCmd = &cobra.Command{
 	Use:           "pod",
 	Short:         "A simple container runtime",
@@ -44,7 +51,27 @@ var runCmd = &cobra.Command{
 	Short: "Run a command in a new container",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return container.Run(args)
+		memory, err := cmd.Flags().GetString("memory")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "memory invalid")
+			os.Exit(1)
+		}
+		cpus, err := cmd.Flags().GetFloat64("cpus")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "cpus invalid")
+			os.Exit(1)
+		}
+		pidLimits, err := cmd.Flags().GetString("pids-limit")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "pids-limit invalid")
+			os.Exit(1)
+		}
+
+		return container.Run(args, container.CgroupConfigs{
+			Memory:    memory,
+			CPUS:      cpus,
+			PidLimits: pidLimits,
+		})
 	},
 }
 
@@ -84,6 +111,10 @@ var removeImageCmd = &cobra.Command{
 
 func Execute() error {
 	runCmd.Flags().SetInterspersed(false)
+	for _, r := range resources {
+		runCmd.Flags().String(r.name, r.defaultValue, r.name+" limit of container")
+	}
+	runCmd.Flags().Float64("cpus", 0, "cpus limit of container")
 
 	podCmd.AddCommand(childCmd, runCmd, pullCmd, listImagesCmd, removeImageCmd)
 	return podCmd.Execute()

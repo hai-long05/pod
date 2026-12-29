@@ -31,14 +31,14 @@ func setupRootfs(containerID string, imageLayers []string) error {
 }
 
 func mountOverlayRootfs(containerID string, imageLayers []string) (string, error) {
-	containerDir := filepath.Join(RootDir, "containers", containerID)
+	containerDir := filepath.Join(rootDir, "containers", containerID)
 	upperDir := filepath.Join(containerDir, "upper")
 	workDir := filepath.Join(containerDir, "work")
 	rootfs := filepath.Join(containerDir, "merged")
 
 	var lowerDirs []string
 	for _, d := range imageLayers {
-		dir := filepath.Join(RootDir, "layers", d)
+		dir := filepath.Join(rootDir, "layers", d)
 		lowerDirs = append(lowerDirs, dir)
 	}
 	slices.Reverse(lowerDirs)
