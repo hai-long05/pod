@@ -14,7 +14,7 @@ type Resource struct {
 	defaultValue string
 }
 
-var resources = [3]Resource{{name: "memory", defaultValue: "64m"}, {name: "pids-limit", defaultValue: "20"}}
+var resources = [2]Resource{{name: "memory", defaultValue: ""}, {name: "pids-limit", defaultValue: ""}}
 
 var podCmd = &cobra.Command{
 	Use:           "pod",
@@ -114,7 +114,7 @@ func Execute() error {
 	for _, r := range resources {
 		runCmd.Flags().String(r.name, r.defaultValue, r.name+" limit of container")
 	}
-	runCmd.Flags().Float64("cpus", 0.5, "cpus liimit of container")
+	runCmd.Flags().Float64("cpus", 0, "cpus limit of container")
 
 	podCmd.AddCommand(childCmd, runCmd, pullCmd, listImagesCmd, removeImageCmd)
 	return podCmd.Execute()

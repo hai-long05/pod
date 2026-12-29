@@ -5,7 +5,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 )
 
 type CgroupConfigs struct {
@@ -47,27 +46,28 @@ func createCgroupDirs(containerID string, cgroupCfg CgroupConfigs) error {
 		return fmt.Errorf("creating cgroup directory: %w", err)
 	}
 
-	if _, err := os.Create(filepath.Join(cgroupContainerDir, "memory.max")); err != nil {
-		return fmt.Errorf("creating cgroup memory file: %w", err)
-	}
-	if _, err := os.Create(filepath.Join(cgroupContainerDir, "memory.swap.max")); err != nil {
-		return fmt.Errorf("creating cgroup memory file: %w", err)
-	}
-	if _, err := os.Create(filepath.Join(cgroupContainerDir, "cpu.max")); err != nil {
-		return fmt.Errorf("creating cgroup cpu file: %w", err)
-	}
-	if _, err := os.Create(filepath.Join(cgroupContainerDir, "pids.max")); err != nil {
-		return fmt.Errorf("creating cgroup cpu file: %w", err)
+	if cgroupCfg.CPUS < 0 {
+		return fmt.Errorf("invalid cpus %v: must not be negative", cgroupCfg.CPUS)
 	}
 
-	cpusQuota := strconv.FormatInt(int64(math.Round(cgroupCfg.CPUS*100000)), 10)
+	var cpuMax, swapMax string
+	if cgroupCfg.CPUS > 0 {
+		cpuMax = fmt.Sprintf("%d 100000", int64(math.Round(cgroupCfg.CPUS*100000)))
+	}
+	if cgroupCfg.Memory != "" {
+		swapMax = "0"
+	}
+
 	limits := []struct{ file, value string }{
 		{"memory.max", cgroupCfg.Memory},
-		{"memory.swap.max", "0"},
-		{"cpu.max", cpusQuota + " 100000"},
+		{"memory.swap.max", swapMax},
+		{"cpu.max", cpuMax},
 		{"pids.max", cgroupCfg.PidLimits},
 	}
 	for _, l := range limits {
+		if l.value == "" {
+			continue
+		}
 		if err := os.WriteFile(filepath.Join(cgroupContainerDir, l.file), []byte(l.value), 0o644); err != nil {
 			return fmt.Errorf("setting %s to %q: %w", l.file, l.value, err)
 		}
