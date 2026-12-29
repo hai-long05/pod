@@ -57,7 +57,7 @@ func Run(args []string, cgroupCfg CgroupConfigs) error {
 	defer cgroup.Close()
 	cmd := exec.Command("/proc/self/exe", "child")
 	cmd.SysProcAttr = &unix.SysProcAttr{
-		Cloneflags:  unix.CLONE_NEWUTS | unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC,
+		Cloneflags:  unix.CLONE_NEWUTS | unix.CLONE_NEWPID | unix.CLONE_NEWNS | unix.CLONE_NEWNET | unix.CLONE_NEWIPC | unix.CLONE_NEWCGROUP,
 		UseCgroupFD: true,
 		CgroupFD:    int(cgroup.Fd()),
 	}

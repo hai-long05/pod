@@ -56,9 +56,9 @@ var runCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "memory invalid")
 			os.Exit(1)
 		}
-		cpu, err := cmd.Flags().GetFloat64("cpu")
+		cpus, err := cmd.Flags().GetFloat64("cpus")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "cpu invalid")
+			fmt.Fprintf(os.Stderr, "cpus invalid")
 			os.Exit(1)
 		}
 		pidLimits, err := cmd.Flags().GetString("pids-limit")
@@ -69,7 +69,7 @@ var runCmd = &cobra.Command{
 
 		return container.Run(args, container.CgroupConfigs{
 			Memory:    memory,
-			CPU:       cpu,
+			CPUS:      cpus,
 			PidLimits: pidLimits,
 		})
 	},
@@ -114,7 +114,7 @@ func Execute() error {
 	for _, r := range resources {
 		runCmd.Flags().String(r.name, r.defaultValue, r.name+" limit of container")
 	}
-	runCmd.Flags().Float64("cpu", 0.5, "cpu liimit of container")
+	runCmd.Flags().Float64("cpus", 0.5, "cpus liimit of container")
 
 	podCmd.AddCommand(childCmd, runCmd, pullCmd, listImagesCmd, removeImageCmd)
 	return podCmd.Execute()

@@ -10,7 +10,7 @@ import (
 
 type CgroupConfigs struct {
 	Memory    string
-	CPU       float64
+	CPUS      float64
 	PidLimits string
 }
 
@@ -50,6 +50,9 @@ func createCgroupDirs(containerID string, cgroupCfg CgroupConfigs) error {
 	if _, err := os.Create(filepath.Join(cgroupContainerDir, "memory.max")); err != nil {
 		return fmt.Errorf("creating cgroup memory file: %w", err)
 	}
+	if _, err := os.Create(filepath.Join(cgroupContainerDir, "memory.swap.max")); err != nil {
+		return fmt.Errorf("creating cgroup memory file: %w", err)
+	}
 	if _, err := os.Create(filepath.Join(cgroupContainerDir, "cpu.max")); err != nil {
 		return fmt.Errorf("creating cgroup cpu file: %w", err)
 	}
@@ -57,10 +60,11 @@ func createCgroupDirs(containerID string, cgroupCfg CgroupConfigs) error {
 		return fmt.Errorf("creating cgroup cpu file: %w", err)
 	}
 
-	cpuQuota := strconv.FormatInt(int64(math.Round(cgroupCfg.CPU*100000)), 10)
+	cpusQuota := strconv.FormatInt(int64(math.Round(cgroupCfg.CPUS*100000)), 10)
 	limits := []struct{ file, value string }{
 		{"memory.max", cgroupCfg.Memory},
-		{"cpu.max", cpuQuota + " 100000"},
+		{"memory.swap.max", "0"},
+		{"cpu.max", cpusQuota + " 100000"},
 		{"pids.max", cgroupCfg.PidLimits},
 	}
 	for _, l := range limits {
